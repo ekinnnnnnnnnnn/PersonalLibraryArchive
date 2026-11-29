@@ -8,8 +8,10 @@ from werkzeug.utils import secure_filename
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(24)
 
-DATABASE="Lib.db"
-uploadFolder = os.path.join('static', 'uploads')
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATABASE = os.path.join(BASE_DIR, "Lib.db")
+CATALOG_DB = os.path.join(BASE_DIR, "Catalog.db")
+uploadFolder = os.path.join(BASE_DIR, 'static', 'uploads')
 os.makedirs(uploadFolder, exist_ok=True)
 
 def saltink(len=12):
@@ -108,6 +110,40 @@ def exit():
     session.clear()
     return redirect(url_for('login'))
 
+@app.route('/api/search_catalog')
+def search_catalog():
+    if 'usersid' not in session:
+        return jsonify({'found': False, 'error': 'Unauthorized'}), 401
+    q = request.args.get('q', '').strip()
+    if not q:
+        return jsonify({'found': False})
+    conn = dbconn(CATALOG_DB)
+    pattern = f"%{q}%"
+    row = conn.execute(
+        """
+        SELECT title, authors, categories, num_pages, thumbnail
+        FROM catalog
+        WHERE title LIKE ? OR authors LIKE ?
+        ORDER BY CASE WHEN LOWER(title) = LOWER(?) THEN 0
+                      WHEN LOWER(title) LIKE LOWER(?) THEN 1
+                      ELSE 2 END
+        LIMIT 1
+        """,
+        (pattern, pattern, q, f"{q}%")
+    ).fetchone()
+    conn.close()
+    if row is None:
+        return jsonify({'found': False})
+    return jsonify({
+        'found': True,
+        'title': row['title'],
+        'authors': row['authors'] or '',
+        'categories': row['categories'] or '',
+        'num_pages': row['num_pages'],
+        'thumbnail': row['thumbnail'] or ''
+    })
+
+
 @app.route('/addbook',methods=['GET', 'POST'])
 def addbook():
     if 'usersid' not in session:
@@ -133,6 +169,8 @@ def addbook():
             return render_template("addbook.html",error="total and read pages must be numbers")
         
         comment = request.form.get('comment', '').strip()
+        coverUrl = request.form.get('coverUrl', '').strip()
+        pdfUrl = request.form.get('pdfUrl', '').strip()
         pdfFile = request.files.get('pdfFile')
         imageFile = request.files.get('imageFile')
         pdfFilename = 'not uploaded'
@@ -141,11 +179,35 @@ def addbook():
             pdfFilename = secure_filename(pdfFile.filename)
             pdfPath = os.path.join(uploadFolder, pdfFilename)
             pdfFile.save(os.path.join(uploadFolder, pdfFilename))
+        elif pdfUrl:
+            try:
+                import urllib.request
+                import uuid
+                pdfName = f"book_{uuid.uuid4().hex[:8]}.pdf"
+                pdfPath = os.path.join(uploadFolder, pdfName)
+                req = urllib.request.Request(pdfUrl, headers={'User-Agent': 'Mozilla/5.0'})
+                with urllib.request.urlopen(req, timeout=10) as resp, open(pdfPath, 'wb') as f:
+                    f.write(resp.read())
+                pdfFilename = pdfName
+            except Exception:
+                pdfFilename = 'not uploaded'
 
         if imageFile and imageFile.filename:
             imageFilename = secure_filename(imageFile.filename)
             imagePath = os.path.join(uploadFolder, imageFilename)
             imageFile.save(os.path.join(uploadFolder, imageFilename))
+        elif coverUrl:
+            try:
+                import urllib.request
+                import uuid
+                coverName = f"cover_{uuid.uuid4().hex[:8]}.jpg"
+                coverPath = os.path.join(uploadFolder, coverName)
+                req = urllib.request.Request(coverUrl, headers={'User-Agent': 'Mozilla/5.0'})
+                with urllib.request.urlopen(req, timeout=5) as resp, open(coverPath, 'wb') as f:
+                    f.write(resp.read())
+                imageFilename = coverName
+            except Exception:
+                imageFilename = 'not uploaded'
 
         conn = dbconn(DATABASE)
         cursor = conn.cursor()

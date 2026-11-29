@@ -1,6 +1,8 @@
+import os
 import sqlite3
 
-conn=sqlite3.connect("Lib.db")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+conn = sqlite3.connect(os.path.join(BASE_DIR, "Lib.db"))
 c=conn.cursor()
 
 c.execute('''create table if not exists user(

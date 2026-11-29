@@ -15,7 +15,17 @@
             {{ error }}
         </p>
         {% endif %}
+
+        <div>
+            Auto-fill from Dataset / Open Library:<br><br>
+            <input type="text" id="apiSearch" placeholder="Type book title or author..." style="width: 240px;">
+            <button type="button" onclick="fetchBookInfo()">Search &amp; Fill</button>
+            <div id="apiStatus" style="margin-top:8px;"></div>
+        </div>
+
         <form action="/addbook" method="post" enctype="multipart/form-data">
+            <input type="hidden" name="coverUrl" id="coverUrl">
+            <input type="hidden" name="pdfUrl" id="pdfUrl">
             Book name: <input type="text" name="bookname" required><br><br>
             Author: <input type="text" name="author" pattern="[a-zA-ZçÇğĞıİöÖşŞüÜ\s]+" title="Author name must contain only letters and spaces." required><br><br>
             Type: <input type="text" name="type" pattern="[a-zA-ZçÇğĞıİöÖşŞüÜ\s]+" title="Book type must contain only letters and spaces." required><br><br>
@@ -42,12 +52,97 @@
                 <option value="10">10/10</option>
             </select><br><br>
             PDF File: <input type="file" name="pdfFile" accept=".pdf"><br><br>
-            Image File: <input type="file" name="imageFile" accept="image/*"><br><br>
+            Image File: <input type="file" name="imageFile" accept="image/*"><br>
+            <div id="coverPreview" style="margin-top: 5px; margin-bottom: 10px;"></div>
             Comment / Note: <br>
             <textarea name="comment" rows="3" cols="35" placeholder="Comments"></textarea><br><br>
             <input type="submit" value="add">
         </form>
         <br>
         <a href="/">Return library</a>
+
+        <script>
+        function applyBookFields(title, author, type, pages, imgUrl, sourceLabel) {
+            const statusEl = document.getElementById('apiStatus');
+            if (title) {
+                document.querySelector('input[name="bookname"]').value = title;
+            }
+            if (author) {
+                const cleanAuthor = author.replace(/[^a-zA-ZçÇğĞıİöÖşŞüÜ\s]/g, '');
+                document.querySelector('input[name="author"]').value = cleanAuthor || author;
+            }
+            if (type) {
+                const cleanType = type.replace(/[^a-zA-ZçÇğĞıİöÖşŞüÜ\s]/g, '');
+                document.querySelector('input[name="type"]').value = cleanType || 'General';
+            } else {
+                document.querySelector('input[name="type"]').value = 'General';
+            }
+            if (pages) {
+                document.querySelector('input[name="tPage"]').value = pages;
+            }
+            if (imgUrl) {
+                const safeUrl = imgUrl.replace('http://', 'https://');
+                document.getElementById('coverUrl').value = safeUrl;
+                document.getElementById('coverPreview').innerHTML =
+                    '<img src="' + safeUrl + '" style="height:110px; display:block; margin:5px 0;">' +
+                    '<span>Cover fetched from ' + sourceLabel + '</span>';
+            } else {
+                document.getElementById('coverUrl').value = '';
+                document.getElementById('coverPreview').innerHTML = '<span>No cover image available</span>';
+            }
+            document.getElementById('pdfUrl').value = '';
+            statusEl.textContent = 'Filled (' + sourceLabel + '): "' + title + '" by ' + (author || 'Unknown');
+        }
+
+        function fetchBookInfo() {
+            const query = document.getElementById('apiSearch').value.trim();
+            const statusEl = document.getElementById('apiStatus');
+            if (!query) {
+                statusEl.textContent = 'Please enter a book title or author.';
+                return;
+            }
+            statusEl.textContent = 'Searching local dataset...';
+
+            fetch('/api/search_catalog?q=' + encodeURIComponent(query))
+                .then(res => res.json())
+                .then(localData => {
+                    if (localData.found) {
+                        applyBookFields(
+                            localData.title,
+                            localData.authors,
+                            localData.categories,
+                            localData.num_pages,
+                            localData.thumbnail,
+                            'Dataset'
+                        );
+                        return;
+                    }
+
+                    statusEl.textContent = 'Not in local dataset. Searching Open Library...';
+                    return fetch('https://openlibrary.org/search.json?q=' + encodeURIComponent(query) + '&limit=5&fields=title,author_name,subject,number_of_pages_median,cover_i')
+                        .then(res => res.json())
+                        .then(data => {
+                            if (!data.docs || data.docs.length === 0) {
+                                statusEl.textContent = 'No book found in dataset or Open Library.';
+                                return;
+                            }
+                            const book = data.docs[0];
+                            const imgUrl = book.cover_i ? 'https://covers.openlibrary.org/b/id/' + book.cover_i + '-M.jpg' : '';
+                            applyBookFields(
+                                book.title || '',
+                                (book.author_name && book.author_name[0]) || '',
+                                (book.subject && book.subject[0]) || '',
+                                book.number_of_pages_median || '',
+                                imgUrl,
+                                'Open Library'
+                            );
+                        });
+                })
+                .catch(err => {
+                    console.error(err);
+                    statusEl.textContent = 'Error searching for book.';
+                });
+        }
+        </script>
     </body>
 </html>
