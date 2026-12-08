@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <meta charset="utf-8">
+        <title>Book Recommendations</title>
+    </head>
+    <body>
+        <h2>Book Recommendations</h2>
+        <p>
+            <a href="/">Return library</a> |
+            <a href="/addbook">Add book</a>
+        </p>
+        <hr>
+
+        {% if added %}
+            <p><strong>"{{ added }}" has been added to your library.</strong></p>
+        {% endif %}
+
+        <h3>Find Books Similar to a Title</h3>
+        <form method="get" action="/recommend">
+            <input type="text" name="query" placeholder="Enter a book title..." value="{{ query or '' }}" style="width: 240px;">
+            <input type="submit" value="Find Similar">
+            {% if query %}
+                <a href="/recommend">Clear</a>
+            {% endif %}
+        </form>
+        <br>
+
+        {% if query %}
+            <h3>Books similar to "{{ query }}"</h3>
+        {% elif has_books %}
+            <h3>Recommended For You (based on your library &amp; ratings)</h3>
+        {% else %}
+            <h3>Top Rated Books in Catalog (add books to personalize)</h3>
+        {% endif %}
+
+        {% if recommendations %}
+            <ul>
+                {% for rec in recommendations %}
+                    <li style="margin-bottom: 18px;">
+                        {% if rec['thumbnail'] %}
+                            <img src="{{ rec['thumbnail'] }}" alt="Cover" style="height: 85px; vertical-align: top; margin-right: 10px;">
+                        {% endif %}
+                        <strong>{{ rec['title'] }}</strong> by {{ rec['authors'] }}
+                        <br>
+                        Type: {{ rec['categories'] }} |
+                        Pages: {{ rec['num_pages'] }} |
+                        Catalog Rating: {{ rec['average_rating'] or 'N/A' }} |
+                        Match: {{ rec['score'] }}%
+                        <br>
+                        <small>{{ rec['reason'] }}</small>
+                        {% if rec['description'] %}
+                            <br><small>{{ rec['description'] }}</small>
+                        {% endif %}
+                        <form method="post" action="/recommend/add/{{ rec['id'] }}" style="margin-top: 6px;">
+                            <input type="submit" value="Add to Library">
+                        </form>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p>No matching recommendations found.</p>
+        {% endif %}
+    </body>
+</html>

@@ -1,9 +1,13 @@
 from flask import *
 import hashlib
+import re
 import secrets
 import sqlite3
 import os
+import urllib.request
+import uuid
 from werkzeug.utils import secure_filename
+from recommender import recommend_for_user, similar_books
 
 app = Flask(__name__)
 app.secret_key = secrets.token_hex(24)
@@ -25,6 +29,20 @@ def dbconn(db):
 
 def hashink(pw,salt):
     return hashlib.sha256((pw + salt).encode('utf-8')).hexdigest()
+
+def download_cover(cover_url):
+    if not cover_url:
+        return 'not uploaded'
+    try:
+        safe_url = cover_url.replace('http://', 'https://')
+        cover_name = f"cover_{uuid.uuid4().hex[:8]}.jpg"
+        cover_path = os.path.join(uploadFolder, cover_name)
+        req = urllib.request.Request(safe_url, headers={'User-Agent': 'Mozilla/5.0'})
+        with urllib.request.urlopen(req, timeout=5) as resp, open(cover_path, 'wb') as f:
+            f.write(resp.read())
+        return cover_name
+    except Exception:
+        return 'not uploaded'
 
 @app.route('/')
 def index():
@@ -181,8 +199,6 @@ def addbook():
             pdfFile.save(os.path.join(uploadFolder, pdfFilename))
         elif pdfUrl:
             try:
-                import urllib.request
-                import uuid
                 pdfName = f"book_{uuid.uuid4().hex[:8]}.pdf"
                 pdfPath = os.path.join(uploadFolder, pdfName)
                 req = urllib.request.Request(pdfUrl, headers={'User-Agent': 'Mozilla/5.0'})
@@ -197,17 +213,7 @@ def addbook():
             imagePath = os.path.join(uploadFolder, imageFilename)
             imageFile.save(os.path.join(uploadFolder, imageFilename))
         elif coverUrl:
-            try:
-                import urllib.request
-                import uuid
-                coverName = f"cover_{uuid.uuid4().hex[:8]}.jpg"
-                coverPath = os.path.join(uploadFolder, coverName)
-                req = urllib.request.Request(coverUrl, headers={'User-Agent': 'Mozilla/5.0'})
-                with urllib.request.urlopen(req, timeout=5) as resp, open(coverPath, 'wb') as f:
-                    f.write(resp.read())
-                imageFilename = coverName
-            except Exception:
-                imageFilename = 'not uploaded'
+            imageFilename = download_cover(coverUrl)
 
         conn = dbconn(DATABASE)
         cursor = conn.cursor()
@@ -264,11 +270,20 @@ def bookDetail(bookid):
                              (int(request.form['rating']),bookid,session['usersid']))
                 conn.commit()
         elif formType=='edit':
-            bookname=request.form.get('bookname')
-            author=request.form.get('author')
-            btype=request.form.get('type')
-            tPage=request.form.get('tPage')
-            rPage=request.form.get('rPage')
+            bookname=request.form.get('bookname', '').strip()
+            author=request.form.get('author', '').strip()
+            btype=request.form.get('type', '').strip()
+            tPage_raw=request.form.get('tPage', '').strip()
+            rPage_raw=request.form.get('rPage', '0').strip() or '0'
+            try:
+                tPage=int(tPage_raw)
+                rPage=int(rPage_raw)
+            except ValueError:
+                conn.close()
+                return redirect(url_for('bookDetail', bookid=bookid, error='Total and read pages must be numbers'))
+            if tPage < 1 or rPage < 0 or rPage > tPage:
+                conn.close()
+                return redirect(url_for('bookDetail', bookid=bookid, error='Read pages cannot exceed total pages and must be valid'))
             pdfFilename=book['pdfF']
             imageFilename=book['imageF']
             pdfFile=request.files.get('pdf')
@@ -290,12 +305,83 @@ def bookDetail(bookid):
                 conn.commit()
         conn.close()
         return redirect(url_for('bookDetail',bookid=bookid))
+    error = request.args.get('error')
     comments=conn.execute("select c.id,c.comment,c.date,u.username "
                           "from comments c join user u on c.userid=u.id "
                           "where c.bookid=? order by c.date desc ",
                           (bookid,)).fetchall()
     conn.close()
-    return render_template("bookdetail.html",book=book,comments=comments)
+    similar = similar_books(book['bookname'], book['author'], book['type'], top_n=5)
+    return render_template("bookdetail.html",book=book,comments=comments,similar=similar,error=error)
+
+
+@app.route('/recommend')
+def recommend():
+    if 'usersid' not in session:
+        return redirect(url_for('login'))
+    query = request.args.get('query', '').strip()
+    added = request.args.get('added', '').strip()
+    conn = dbconn(DATABASE)
+    rows = conn.execute(
+        "SELECT bookname, author, type, status, rating FROM books WHERE userid=?",
+        (session['usersid'],),
+    ).fetchall()
+    conn.close()
+    user_books = [dict(r) for r in rows]
+
+    if query:
+        recommendations = similar_books(query, top_n=10)
+    else:
+        recommendations = recommend_for_user(user_books, top_n=10)
+
+    return render_template(
+        "recommend.html",
+        recommendations=recommendations,
+        has_books=len(user_books) > 0,
+        query=query,
+        added=added,
+    )
+
+
+@app.route('/recommend/add/<int:catalog_id>', methods=['POST'])
+def recommend_add(catalog_id):
+    if 'usersid' not in session:
+        return redirect(url_for('login'))
+    cat_conn = dbconn(CATALOG_DB)
+    cat_book = cat_conn.execute(
+        "SELECT title, authors, categories, num_pages, thumbnail FROM catalog WHERE id=?",
+        (catalog_id,),
+    ).fetchone()
+    cat_conn.close()
+    if cat_book is None:
+        return redirect(url_for('recommend'))
+
+    raw_author = (cat_book['authors'] or '').replace(';', ' ').strip()
+    clean_author = re.sub(r'[^a-zA-ZçÇğĞıİöÖşŞüÜ\s]', '', raw_author).strip() or 'Unknown'
+    raw_type = (cat_book['categories'] or '').strip()
+    clean_type = re.sub(r'[^a-zA-ZçÇğĞıİöÖşŞüÜ\s]', '', raw_type).strip() or 'General'
+    total_pages = cat_book['num_pages'] if (cat_book['num_pages'] and cat_book['num_pages'] > 0) else 100
+    image_filename = download_cover(cat_book['thumbnail'])
+
+    conn = dbconn(DATABASE)
+    conn.execute(
+        "INSERT INTO books(userid,bookname,author,type,status,rating,tPage,rPage,pdfF,imageF) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (
+            session['usersid'],
+            cat_book['title'],
+            clean_author,
+            clean_type,
+            'not read',
+            0,
+            total_pages,
+            0,
+            'not uploaded',
+            image_filename,
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return redirect(url_for('recommend', added=cat_book['title']))
 
 
 

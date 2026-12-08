@@ -10,6 +10,9 @@
         <h2>
             {{book['bookname']}}
         </h2>
+        {% if error %}
+        <p><strong>{{ error }}</strong></p>
+        {% endif %}
         <p>
             Author: {{book['author']}}
         </p>
@@ -116,6 +119,27 @@
                 <p>
                     No comment here
                 </p>
+        {% endif %}
+        <hr>
+        <h3>
+            Similar Books You Might Like
+        </h3>
+        {% if similar %}
+            <ul>
+                {% for s in similar %}
+                    <li style="margin-bottom: 10px;">
+                        {% if s['thumbnail'] %}
+                            <img src="{{ s['thumbnail'] }}" alt="Cover" style="height: 60px; vertical-align: middle; margin-right: 8px;">
+                        {% endif %}
+                        <strong>{{ s['title'] }}</strong> by {{ s['authors'] }} ({{ s['categories'] }}, Match: {{ s['score'] }}%)
+                        <form method="post" action="/recommend/add/{{ s['id'] }}" style="display:inline; margin-left: 8px;">
+                            <input type="submit" value="Add to Library">
+                        </form>
+                    </li>
+                {% endfor %}
+            </ul>
+        {% else %}
+            <p>No similar books found in catalog.</p>
         {% endif %}
         <br>
         <a href="/">
