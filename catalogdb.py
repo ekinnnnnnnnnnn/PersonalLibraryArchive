@@ -4,7 +4,7 @@ import sqlite3
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CATALOG_DB = os.path.join(BASE_DIR, "Catalog.db")
-CSV_PATH = os.path.join(os.path.dirname(BASE_DIR), "books.csv")
+CSV_PATH = os.path.join(BASE_DIR, "books.csv")
 
 
 def build_catalog():
